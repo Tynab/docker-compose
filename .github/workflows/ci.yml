@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Lint shell scripts
+        run: shellcheck CentralLog/tests/smoke.sh
+      - name: Start the stack and check it end to end
+        run: CentralLog/tests/smoke.sh
