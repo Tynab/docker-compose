@@ -1,72 +1,102 @@
-version: '3.7'
+# Local development stack. Elasticsearch and Kibana have no login, so every
+# port is published on 127.0.0.1 only. Do not change that without enabling
+# xpack.security first.
+name: centrallog
+
 services:
   elasticsearch:
-    image: elasticsearch:8.3.2
-    container_name: elasticsearch
-    volumes:
-      - ./elasticsearch:/usr/share/elasticsearch/data
-    ports:
-      - 9200:9200
-      - 9300:9300
+    image: elasticsearch:9.6.0
     environment:
-      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
-      discovery.type: "single-node"
-      ELASTIC_PASSWORD: "admin123"
+      discovery.type: single-node
       xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
     networks:
       - elk
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s'"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+    mem_limit: 1536m
+    restart: unless-stopped
 
   kibana:
-    image: kibana:8.3.2
-    container_name: kibana
-    ports:
-      - 5601:5601
+    image: kibana:9.6.0
     environment:
-      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
-      ELASTICSEARCH_USERNAME: "kibana_system"
-      ELASTICSEARCH_PASSWORD: "admin123"
-    depends_on:
-      - elasticsearch
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "127.0.0.1:5601:5601"
     networks:
       - elk
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 90s
+    mem_limit: 1536m
+    restart: unless-stopped
 
   logstash:
-    image: logstash:8.3.2
-    container_name: logstash
-    command: logstash -f /usr/share/logstash/pipeline/logstash.conf
-    ports:
-      - 9600:9600
-      - 5044:5044
+    image: logstash:9.6.0
+    environment:
+      LS_JAVA_OPTS: -Xms512m -Xmx512m
+      LOG_TIMEZONE: ${LOG_TIMEZONE:-Asia/Ho_Chi_Minh}
     volumes:
-      # - ./logstash/logstash.yml:/usr/share/logstash/logstash.yml:ro,z
       - ./logstash/pipeline:/usr/share/logstash/pipeline:ro,z
-      - ./logs:/usr/share/logstash/logs:ro,z
-    environment:
-      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
-    depends_on:
-      - elasticsearch
+      - ./logs:/var/log/app:ro,z
+      # Keeps the read position, so a restart does not index old lines again.
+      - logstash-data:/usr/share/logstash/data
     networks:
       - elk
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9600/_node/pipelines/main"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+    mem_limit: 1g
+    restart: unless-stopped
 
+  # Standalone broker for your applications. Logstash does not read from it.
   rabbitmq:
-    image: rabbitmq:3-management
-    container_name: rabbitmq
-    ports:
-      - 5672:5672
-      - 15672:15672
+    image: rabbitmq:4.4-management
+    # RabbitMQ stores its data under the node name, so the hostname must not change.
+    hostname: rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: "admin"
-      RABBITMQ_DEFAULT_PASS: "admin123"
-    depends_on:
-      - logstash
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     networks:
       - elk
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+    mem_limit: 512m
+    restart: unless-stopped
 
 volumes:
-  setup:
-  elasticsearch:
-
+  es-data:
+  logstash-data:
+  rabbitmq-data:
 
 networks:
   elk:
-    driver: bridge

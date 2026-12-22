@@ -1,1 +1,10 @@
+# Local secrets
+.env
+
+# Application logs read by Logstash
+CentralLog/logs/*
+!CentralLog/logs/.gitkeep
+
+# Elasticsearch data directory used before named volumes
 CentralLog/elasticsearch/
+*.tgz
